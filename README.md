@@ -2,6 +2,12 @@
 
 Replace proprietary cloud/Wi-Fi/RF controller boxes on pre-lit Christmas trees and 2-wire dual-color string lights (tested on a **Polygroup `PDC-028-29V` / `SDI157 V1.3` / `FCC ID: 2APJZ-ALX190301`** 7.5 ft Kirkwood Pine) with **100% local Home Assistant control** using an **ESP32** and an **Adafruit DRV8871 H-Bridge**.
 
+> [!CAUTION]
+> **DO NOT USE ON DIRECT `120V AC` WALL-PLUG LIGHT STRINGS!**
+> If your light strand has a standard 2-prong (or 3-prong) plug that goes **straight into a wall outlet with no low-voltage power brick**, it runs on **120V AC household mains** — connecting it to a `45V DC` DRV8871 will **instantly destroy the hardware and create a severe shock/fire hazard**. Use a standard smart plug for 120V AC strings.
+>
+> **Only hack strings that plug into the wall via a power brick / wall-wart whose label explicitly says `OUTPUT: DC` between `6.5V` and `45V`** (most pre-lit trees are `24V DC`, `29V DC`, `30V DC`, or `31V DC` — never `OUTPUT: AC`).
+
 ---
 
 ## Does This Work With Other String Lights? (Universal Compatibility Criteria)
@@ -60,7 +66,7 @@ Replace proprietary cloud/Wi-Fi/RF controller boxes on pre-lit Christmas trees a
 ### Phase 2 — Optional Single-Plug Enclosure Upgrade
 | Part | Spec / Notes | Qty |
 | :--- | :--- | :---: |
-| **High-Voltage Buck Converter** | Must be rated **`≥35V` input** (e.g., `LM2596` or `XL4015`), dialed to `5.0V` **before** wiring to ESP32 `VIN`. *(Avoid common `23V–28V` Mini360/MP1584 boards on 29V trees!)* | `1` |
+| **High-Voltage Buck Converter** | Must be rated **`≥35V` input**: **`Pololu D36V6F5`** (`50V` max, fixed `5V @ 600mA`, tiny — best fit for the enclosure), **`Pololu D24V10F5`** (`36V` max, fixed `5V @ 1A`), or **`LM2596HV` / `LM2596`** (`60V` / `35–40V` max — **must** dial to `5.0V` with a multimeter *before* wiring to ESP32 `VIN`). *(Avoid common `23V–28V` Mini360/MP1584 boards on 29V trees!)* | `1` |
 | **Momentary Tactile Switch** | `6×6mm` push-button wired to `GPIO27` + `GND` (replaces carbon pad inside stock box) | `1` |
 | **Ambient Light Sensor (Optional)** | `VL6180X` / `BH1750` for automatic winter-dusk brightness ramping | `1` |
 
