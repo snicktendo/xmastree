@@ -1,0 +1,292 @@
+# ==============================================================================
+# 2-Wire Dual-Color Holiday String Light Controller (ESP32 + DRV8871 H-Bridge)
+# Tested on Polygroup PDC-028-29V (29V DC, 0.9A) — works on any compatible
+# 6.5V–45V DC 2-wire polarity-reversing LED string.
+# ==============================================================================
+# How to use:
+#   - Local CLI: Copy `secrets.yaml.example` to `secrets.yaml` and fill in your
+#     Wi-Fi SSID, Wi-Fi password, and a generated 32-byte base64 API key, then
+#     run: `esphome run christmas-tree.yaml`
+#   - Home Assistant ESPHome Device Builder: Click "+ NEW DEVICE", name it
+#     `christmas-tree` (ESP32), keep your generated `api` encryption key, and
+#     paste this configuration in.
+#
+# Tip: If Warm White and Multicolor are swapped on your HA color-temp slider,
+#      either swap the two tree wires at DRV8871 MOTOR terminals, or swap
+#      `drv_in1` and `drv_in2` in the `light:` section below.
+# ==============================================================================
+
+esphome:
+  name: christmas-tree
+  friendly_name: "Christmas Tree"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    # password: "REPLACE_WITH_YOUR_OTA_PASSWORD_IF_SET"
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Fallback hotspot if Wi-Fi fails to connect
+  ap:
+    ssid: "Christmas-Tree Fallback"
+
+captive_portal:
+
+# ------------------------------------------------------------------------------
+# Hardware PWM outputs driving DRV8871 IN1 / IN2
+# ------------------------------------------------------------------------------
+# Channels 0 and 1 share LEDC Timer 0 on ESP32, allowing phase_angle: 180.0°
+# so Warm White and Multicolor pulses alternate cleanly without overlap or flicker.
+output:
+  - platform: ledc
+    pin: GPIO25
+    id: drv_in1
+    frequency: 2441Hz
+    channel: 0
+    phase_angle: 0.0°
+
+  - platform: ledc
+    pin: GPIO26
+    id: drv_in2
+    frequency: 2441Hz
+    channel: 1
+    phase_angle: 180.0°
+
+# ------------------------------------------------------------------------------
+# Twinkle Speed Slider (Home Assistant Number Entity)
+# ------------------------------------------------------------------------------
+number:
+  - platform: template
+    name: "Twinkle Speed"
+    id: twinkle_speed
+    icon: "mdi:sparkles"
+    min_value: 1
+    max_value: 10
+    step: 1
+    initial_value: 5
+    optimistic: true
+    restore_value: true
+
+# ------------------------------------------------------------------------------
+# Unified Light Entity (Warm White <-> Multicolor blend + effects)
+# ------------------------------------------------------------------------------
+light:
+  - platform: cwww
+    id: christmas_tree
+    name: "Christmas Tree"
+    warm_white: drv_in1
+    cold_white: drv_in2
+    # Maps the HA color-temperature slider:
+    #   2200K (Warm side) = 100% Channel A (e.g. Warm White)
+    #   6500K (Cool side) = 100% Channel B (e.g. Multicolor)
+    #   Middle            = Smooth 50/50 blend of both
+    warm_white_color_temperature: 2200 K
+    cold_white_color_temperature: 6500 K
+    constant_brightness: true
+    default_transition_length: 0.5s
+    restore_mode: RESTORE_DEFAULT_OFF
+    effects:
+      - lambda:
+          name: "Slow Fade (Warm <-> Multi)"
+          update_interval: 50ms
+          lambda: |-
+            static float phase = 0.0f;
+            const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+            const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+            const float t = (sinf(phase) + 1.0f) * 0.5f;
+            const float mireds = min_m + t * (max_m - min_m);
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length(50);
+            call.set_color_temperature(mireds);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+            phase += 0.03f;
+            if (phase >= 6.2831853f) {
+              phase -= 6.2831853f;
+            }
+
+      - lambda:
+          name: "Alternate (Warm <-> Multi)"
+          update_interval: 1s
+          lambda: |-
+            static bool flip = false;
+            const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+            const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length(150);
+            call.set_color_temperature(flip ? max_m : min_m);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+            flip = !flip;
+
+      - lambda:
+          name: "Pastel Blend"
+          update_interval: 1s
+          lambda: |-
+            const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+            const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length(250);
+            call.set_color_temperature((min_m + max_m) * 0.5f);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+      - lambda:
+          name: "Twinkle (Warm + Multi)"
+          update_interval: 50ms
+          lambda: |-
+            static uint32_t last_step_ms = 0;
+            const uint32_t now = millis();
+            const uint32_t interval_ms = (uint32_t)(powf(0.74f, id(twinkle_speed).state - 1.0f) * 1200.0f);
+            if (now - last_step_ms < interval_ms) {
+              return;
+            }
+            last_step_ms = now;
+
+            const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+            const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+            const float mireds = min_m + esphome::random_float() * (max_m - min_m);
+            const float level = 0.45f + esphome::random_float() * 0.55f;
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length((interval_ms * 8) / 10);
+            call.set_color_temperature(mireds);
+            call.set_brightness(level);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+      - lambda:
+          name: "Warm White Sparkle"
+          update_interval: 50ms
+          lambda: |-
+            static uint32_t last_step_ms = 0;
+            const uint32_t now = millis();
+            const uint32_t interval_ms = (uint32_t)(powf(0.74f, id(twinkle_speed).state - 1.0f) * 1200.0f);
+            if (now - last_step_ms < interval_ms) {
+              return;
+            }
+            last_step_ms = now;
+
+            const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+            const float level = 0.35f + esphome::random_float() * 0.65f;
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length((interval_ms * 8) / 10);
+            call.set_color_temperature(max_m);
+            call.set_brightness(level);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+      - lambda:
+          name: "Multicolor Sparkle"
+          update_interval: 50ms
+          lambda: |-
+            static uint32_t last_step_ms = 0;
+            const uint32_t now = millis();
+            const uint32_t interval_ms = (uint32_t)(powf(0.74f, id(twinkle_speed).state - 1.0f) * 1200.0f);
+            if (now - last_step_ms < interval_ms) {
+              return;
+            }
+            last_step_ms = now;
+
+            const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+            const float level = 0.35f + esphome::random_float() * 0.65f;
+
+            auto call = id(christmas_tree).turn_on();
+            call.set_transition_length((interval_ms * 8) / 10);
+            call.set_color_temperature(min_m);
+            call.set_brightness(level);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+
+      - pulse:
+          name: "Breathe"
+          transition_length: 2s
+          update_interval: 2.2s
+          min_brightness: 15%
+          max_brightness: 100%
+
+# ------------------------------------------------------------------------------
+# Physical Button (Phase 1: Onboard BOOT button on GPIO0)
+# ------------------------------------------------------------------------------
+# Note: Do not hold the BOOT button while plugging in USB power, as GPIO0 held
+#       low at power-on puts the ESP32 into flashing mode.
+# Phase 2 upgrade: When moving the ESP32 inside the green enclosure with a
+#       35V+ buck converter, change `GPIO0` below to `GPIO27` and wire the
+#       stock box's momentary button between GPIO27 and GND.
+globals:
+  - id: mode_index
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO0
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "Tree Button"
+    internal: true
+    on_click:
+      - min_length: 50ms
+        max_length: 400ms
+        then:
+          - light.toggle: christmas_tree
+      - min_length: 500ms
+        max_length: 2500ms
+        then:
+          - lambda: |-
+              id(mode_index) = (id(mode_index) + 1) % 6;
+              auto call = id(christmas_tree).turn_on();
+              const float min_m = id(christmas_tree).get_traits().get_min_mireds();
+              const float max_m = id(christmas_tree).get_traits().get_max_mireds();
+              switch (id(mode_index)) {
+                case 0: // Solid Warm White
+                  call.set_effect("None");
+                  call.set_color_temperature(max_m);
+                  break;
+                case 1: // Solid Multicolor
+                  call.set_effect("None");
+                  call.set_color_temperature(min_m);
+                  break;
+                case 2: // 50/50 Blend
+                  call.set_effect("Pastel Blend");
+                  break;
+                case 3: // Slow Fade
+                  call.set_effect("Slow Fade (Warm <-> Multi)");
+                  break;
+                case 4: // Alternate
+                  call.set_effect("Alternate (Warm <-> Multi)");
+                  break;
+                case 5: // Twinkle (Warm + Multi)
+                  call.set_effect("Twinkle (Warm + Multi)");
+                  break;
+              }
+              call.perform();

@@ -1,0 +1,8 @@
+/.esphome/
+/.venv/
+/secrets.yaml
+__pycache__/
+*.pyc
+*.bin
+*.elf
+.DS_Store
